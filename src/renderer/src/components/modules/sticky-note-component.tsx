@@ -3,7 +3,7 @@ import Underline from '@tiptap/extension-underline'
 import { EditorContent, findParentNode, type ChainedCommands, type Editor, type JSONContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, List, ListOrdered, Strikethrough, Type, Underline as UnderlineIcon, type LucideIcon } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { type I18nKey, useI18n } from '../../i18n'
 import { cn } from '../../lib/utils'
 import type { AtlasComponentRendererProps } from '../registry'
@@ -191,12 +191,14 @@ function StickyNoteEditor({ content, onDocumentCreate, onDocumentUpdate, onEdito
     if (!editor || !shouldFocusEditorRef.current) return
 
     shouldFocusEditorRef.current = false
-    window.requestAnimationFrame(() => {
+    const frame = window.requestAnimationFrame(() => {
       editor.commands.focus('end')
     })
+
+    return () => window.cancelAnimationFrame(frame)
   }, [editor])
 
-  return <EditorContent editor={editor} className="sticky-note-editor nodrag nowheel" />
+  return <EditorContent editor={editor} className="sticky-note-editor__host" />
 }
 
 export function StickyNoteComponent({
@@ -214,6 +216,8 @@ export function StickyNoteComponent({
   const [draftPlainText, setDraftPlainText] = useState('')
   const [editor, setEditor] = useState<Editor | null>(null)
   const draftDocumentRef = useRef<JSONContent>(stickyNoteDocumentFromState(component.state.document))
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const pendingScrollRestoreRef = useRef<{ top: number; left: number } | null>(null)
 
   const content = useMemo(() => stickyNoteDocumentFromState(component.state.document), [component.state.document])
   const persistedPlainText = useMemo(() => stickyNotePlainText(content), [content])
@@ -252,16 +256,35 @@ export function StickyNoteComponent({
 
   const beginEditing = useCallback(() => {
     if (isEditing) return
+    pendingScrollRestoreRef.current = null
     draftDocumentRef.current = content
     setDraftPlainText(persistedPlainText)
     setIsEditing(true)
   }, [content, isEditing, persistedPlainText])
 
   const stopEditing = useCallback(() => {
+    const scrollContainer = scrollContainerRef.current
+    if (scrollContainer) {
+      pendingScrollRestoreRef.current = {
+        top: scrollContainer.scrollTop,
+        left: scrollContainer.scrollLeft
+      }
+    }
     commitDocument(draftDocumentRef.current, true)
     setIsEditing(false)
     setEditor(null)
   }, [commitDocument])
+
+  useLayoutEffect(() => {
+    if (isEditing || !pendingScrollRestoreRef.current) return
+    const scrollContainer = scrollContainerRef.current
+    const { top, left } = pendingScrollRestoreRef.current
+    pendingScrollRestoreRef.current = null
+    if (!scrollContainer) return
+
+    scrollContainer.scrollTop = top
+    scrollContainer.scrollLeft = left
+  }, [isEditing])
 
   useEffect(() => {
     if (isEditing) return
@@ -358,18 +381,21 @@ export function StickyNoteComponent({
         </div>
       ) : null}
       <div className="sticky-note-paper">
-        {isEditing ? (
-          <StickyNoteEditor
-            content={draftDocumentRef.current}
-            onDocumentCreate={handleDocumentCreate}
-            onDocumentUpdate={handleDocumentUpdate}
-            onEditorChange={handleEditorChange}
-          />
-        ) : (
-          <div className="sticky-note-editor sticky-note-editor--static">
+        <div
+          ref={scrollContainerRef}
+          className={cn('sticky-note-editor', isEditing ? 'nodrag nowheel' : 'sticky-note-editor--static')}
+        >
+          {isEditing ? (
+            <StickyNoteEditor
+              content={draftDocumentRef.current}
+              onDocumentCreate={handleDocumentCreate}
+              onDocumentUpdate={handleDocumentUpdate}
+              onEditorChange={handleEditorChange}
+            />
+          ) : (
             <div className="sticky-note-editor__content sticky-note-editor__content--static">{blocks.map(renderStaticNode)}</div>
-          </div>
-        )}
+          )}
+        </div>
         {showPlaceholder ? <div className="sticky-note-placeholder">{t('stickyNote.placeholder')}</div> : null}
       </div>
     </div>

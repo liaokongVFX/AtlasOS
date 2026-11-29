@@ -4996,6 +4996,13 @@ svg {
   background-color: rgb(0 0 0 / 24%);
 }
 
+.sticky-note-editor__host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 100%;
+}
+
 .sticky-note-editor__content {
   min-height: 100%;
   outline: 0;
@@ -5005,6 +5012,12 @@ svg {
   font-weight: 500;
   line-height: 1.22;
   letter-spacing: 0;
+}
+
+.sticky-note-editor__content--static {
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
 }
 
 .sticky-note-editor__content:focus,
