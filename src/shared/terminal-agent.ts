@@ -67,10 +67,51 @@ function readShellToken(input: string): ShellToken | null {
   return { token: match[0], rest: value.slice(match[0].length) }
 }
 
+function readParenthesizedExpression(input: string): ShellToken | null {
+  if (!input.startsWith('(')) return null
+
+  let depth = 0
+  let quote: '"' | "'" | null = null
+  for (let index = 0; index < input.length; index += 1) {
+    const char = input[index]
+    if (quote) {
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '(') {
+      depth += 1
+    } else if (char === ')') {
+      depth -= 1
+      if (depth === 0) {
+        return { token: input.slice(1, index), rest: input.slice(index + 1) }
+      }
+    }
+  }
+
+  return null
+}
+
 function readCommandExecutable(command: string): ShellToken | null {
   let remaining = command.trim()
   if (!remaining) return null
-  if (remaining.startsWith('&')) remaining = remaining.slice(1).trimStart()
+  const hasCallOperator = remaining.startsWith('&')
+  if (hasCallOperator) remaining = remaining.slice(1).trimStart()
+  if (hasCallOperator && remaining.startsWith('(')) {
+    const parenthesized = readParenthesizedExpression(remaining)
+    if (parenthesized) {
+      let inner = parenthesized.token
+      let matchedToken: string | null = null
+      for (let count = 0; count < 32; count += 1) {
+        const next = readShellToken(inner)
+        if (!next) break
+        if (agentSourceFromExecutable(next.token)) matchedToken = next.token
+        inner = next.rest
+      }
+      if (matchedToken) return { token: matchedToken, rest: parenthesized.rest }
+    }
+  }
   return readShellToken(remaining)
 }
 
