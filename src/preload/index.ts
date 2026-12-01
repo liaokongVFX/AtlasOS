@@ -10,7 +10,7 @@ import type {
 } from '@shared/ai'
 import type { AgentUsageDayDetail, AgentUsageIndexStatus, AgentUsageYearResult } from '@shared/agent-usage'
 import type { PluginConfig, PluginDiagnosticEntry, PluginInfo, PluginSettings } from '@shared/plugins'
-import type { GitDiffInput, LauncherChooseFileResult, LauncherOpenInput, TerminalAltKey } from '@shared/ipc'
+import type { GitDiffInput, LauncherChooseFileResult, LauncherOpenInput, TerminalAltKey, TerminalEditAction } from '@shared/ipc'
 import type { PetAlertTarget, PetRuntimeState, PetSettings } from '@shared/pet'
 import type { EditorInsertionResult } from '@shared/quick-input-editor'
 import type { AppSettings, AppSettingsPatch, AtlasAppState, CanvasDocument, FileEntry } from '@shared/schema'
@@ -160,6 +160,8 @@ const atlasApi = {
     create: (input: { componentId: string; canvasId?: string; title?: string; cwd?: string; shell?: string; initialCommand?: string; environment?: TerminalEnvironment; autoConfirmWorkspaceTrust?: boolean; cols?: number; rows?: number }) =>
       ipcRenderer.invoke('terminal:create', input) as Promise<{ sessionId: string; cwd: string; shell: string; didRunInitialCommand?: boolean }>,
     write: (sessionId: string, data: string, altKey?: TerminalAltKey) => ipcRenderer.invoke('terminal:write', { sessionId, data, altKey }),
+    writeEditAction: (sessionId: string, editAction: TerminalEditAction, data = '') =>
+      ipcRenderer.invoke('terminal:write', { sessionId, data, editAction }),
     writeQuickInput: (sessionId: string, data: string, deliveryId: string) =>
       ipcRenderer.invoke('terminal:quick-input', { sessionId, data, deliveryId }) as Promise<EditorInsertionResult>,
     writeClipboardPaste: (sessionId: string, data: string) => ipcRenderer.invoke('terminal:write', { sessionId, data, fromClipboard: true }),

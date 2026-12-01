@@ -154,6 +154,7 @@ export const terminalWriteInputSchema = z.object({
   sessionId: z.string().min(1),
   data: z.string(),
   fromClipboard: z.literal(true).optional(),
+  editAction: z.enum(['undo', 'redo']).optional(),
   altKey: z.object({
     virtualKey: z.number().int().min(0).max(255),
     shift: z.boolean(),
@@ -165,6 +166,7 @@ export type TerminalWriteInput = z.infer<typeof terminalWriteInputSchema>
 export const terminalQuickInputSchema = terminalWriteInputSchema.pick({ sessionId: true, data: true })
   .extend({ deliveryId: z.uuid() })
 export type TerminalAltKey = NonNullable<TerminalWriteInput['altKey']>
+export type TerminalEditAction = NonNullable<TerminalWriteInput['editAction']>
 
 export const terminalResizeInputSchema = z.object({
   sessionId: z.string().min(1),

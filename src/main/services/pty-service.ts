@@ -33,7 +33,7 @@ import { parseFileUriListPaths, readClipboardFilePathsFromNativeFormats } from '
 import { CodexStartupPaste, type QuickInputDelivery } from './codex-startup-paste'
 import { claimQuickInputDelivery } from './atlas-quick-input'
 import { handleValidated } from './ipc-helpers'
-import { buildPowerShellBootstrapScript, CODEX_COMMAND_MARKER, codexTerminalArgs, extractCwdMarkers } from './pty-cwd'
+import { buildPowerShellBootstrapScript, CLAUDE_COMMAND_MARKER, CODEX_COMMAND_MARKER, codexTerminalArgs, extractCwdMarkers, lastCwdMarkerEnd } from './pty-cwd'
 import { readWindowsClipboardFileDropPaths } from './windows-clipboard-files'
 
 type TerminalSession = {
@@ -48,6 +48,7 @@ type TerminalSession = {
   dataBuffer: string
   inputBuffer: string
   sentWin32Input: boolean
+  bracketedPasteMode: boolean
   codexStartupPaste?: CodexStartupPaste
   activeAgent?: TerminalAgentSource
   activeProviderSessionId?: string
@@ -182,6 +183,10 @@ function isCodexShell(shell: string): boolean {
   return /^(?:codex|codex\.exe)$/.test(shellBaseName(shell))
 }
 
+function isClaudeShell(shell: string): boolean {
+  return /^(?:claude|claude\.exe)$/.test(shellBaseName(shell))
+}
+
 function terminalPastedAssetDir(): string {
   return join(app.getPath('temp'), 'AtlasOS', 'terminal-pasted-assets')
 }
@@ -239,7 +244,28 @@ function matchesTextClipboard(paste: string): boolean {
   }
 }
 
-function encodePtyInput(session: TerminalSession, { data, altKey, fromClipboard }: Omit<TerminalWriteInput, 'sessionId'>): string {
+function encodePtyInput(
+  session: TerminalSession,
+  { data, altKey, editAction, fromClipboard }: Omit<TerminalWriteInput, 'sessionId'>
+): string {
+  if (editAction === 'redo') {
+    if (session.activeAgent !== 'codex') return ''
+    if (USE_BUNDLED_CONPTY) {
+      session.sentWin32Input = true
+      // xterm.js drops Ctrl+Shift+Z; send the Win32 key record Codex binds to Composer Redo.
+      return '\x1b[90;44;26;1;24;1_\x1b[90;44;26;0;24;1_'
+    }
+    return '\x1b[18;2~'
+  }
+  if (
+    process.platform === 'win32' &&
+    (editAction === 'undo' || data === '\x1a') &&
+    session.activeAgent === 'claude' &&
+    session.bracketedPasteMode
+  ) {
+    // Windows has no SIGTSTP; Claude Code binds prompt undo (chat:undo) to Ctrl+_ (0x1f), not Ctrl+Z (0x1a).
+    return '\x1f'
+  }
   if (!USE_BUNDLED_CONPTY) return data
   if (session.activeAgent === 'codex' && data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') && /[\r\n\t]/.test(data)) {
     session.sentWin32Input = true
@@ -270,6 +296,33 @@ function encodePtyInput(session: TerminalSession, { data, altKey, fromClipboard 
     session.sentWin32Input = true
     return `\x1b[0;0;${pair.charCodeAt(0)};1;0;1_\x1b[0;0;${pair.charCodeAt(1)};1;0;1_`
   })
+}
+
+function lastActiveCommandMarker(output: string, newDataStart: number, hasCwdMarker: boolean): TerminalAgentSource | null {
+  const candidates: Array<{ source: TerminalAgentSource; end: number }> = [
+    { source: 'codex' as const, marker: CODEX_COMMAND_MARKER },
+    { source: 'claude' as const, marker: CLAUDE_COMMAND_MARKER }
+  ].flatMap(({ source, marker }) => {
+    const index = output.lastIndexOf(marker)
+    const end = index + marker.length
+    if (index < 0 || end <= newDataStart) return []
+    if (hasCwdMarker && extractCwdMarkers(output, end).length > 0) return []
+    return [{ source, end }]
+  })
+  if (candidates.length === 0) return null
+  candidates.sort((left, right) => left.end - right.end)
+  return candidates.at(-1)?.source ?? null
+}
+
+function updateBracketedPasteMode(session: TerminalSession, output: string, newDataStart: number, scanFloor: number): void {
+  const pattern = /\x1b\[\?([\d;]+)([hl])/g
+  pattern.lastIndex = Math.max(scanFloor, newDataStart - 32)
+  for (const match of output.matchAll(pattern)) {
+    if (match.index < scanFloor || match.index + match[0].length <= newDataStart) continue
+    if (match[1].split(';').includes('2004')) {
+      session.bracketedPasteMode = match[2] === 'h'
+    }
+  }
 }
 
 function terminalBaseEnvironment(): NodeJS.ProcessEnv {
@@ -515,7 +568,8 @@ export class PtyService {
       dataBuffer: '',
       inputBuffer: '',
       sentWin32Input: false,
-      activeAgent: USE_BUNDLED_CONPTY && isCodexShell(shell) ? 'codex' : undefined,
+      bracketedPasteMode: false,
+      activeAgent: isCodexShell(shell) ? 'codex' : isClaudeShell(shell) ? 'claude' : undefined,
       sawShellPrompt: false,
       autoConfirmWorkspaceTrust,
       didAutoConfirmWorkspaceTrust: false
@@ -563,6 +617,7 @@ export class PtyService {
     session.dataBuffer = output.slice(-8192)
     const markers = extractCwdMarkers(output, newDataStart)
     const nextCwd = markers.at(-1)
+    let modeScanFloor = 0
     if (nextCwd) {
       // An initial command can already be queued when PowerShell emits its first prompt.
       if (session.sawShellPrompt || markers.length > 1) {
@@ -570,15 +625,21 @@ export class PtyService {
         session.activeAgent = undefined
         session.activeProviderSessionId = undefined
         session.inputBuffer = ''
+        session.bracketedPasteMode = false
+        modeScanFloor = lastCwdMarkerEnd(output, newDataStart)
       }
       session.sawShellPrompt = true
     }
-    const commandIndex = output.lastIndexOf(CODEX_COMMAND_MARKER)
-    const commandEnd = commandIndex + CODEX_COMMAND_MARKER.length
-    if (commandIndex >= 0 && commandEnd > newDataStart && (!nextCwd || !extractCwdMarkers(output, commandEnd).length)) {
+    const markerAgent = lastActiveCommandMarker(output, newDataStart, Boolean(nextCwd))
+    if (markerAgent === 'codex') {
       session.activeAgent = 'codex'
       session.codexStartupPaste?.begin()
+    } else if (markerAgent === 'claude') {
+      session.codexStartupPaste?.reset()
+      session.activeAgent = 'claude'
+      session.activeProviderSessionId = undefined
     }
+    updateBracketedPasteMode(session, output, newDataStart, modeScanFloor)
     if (session.activeAgent === 'codex') session.codexStartupPaste?.observe(output, newDataStart)
     if (!nextCwd || nextCwd === session.cwd) return
 
@@ -640,7 +701,8 @@ export class PtyService {
 
   private writeToPty(session: TerminalSession, input: TerminalWriteInput): EditorInsertionResult {
     try {
-      session.pty.write(encodePtyInput(session, input))
+      const encoded = encodePtyInput(session, input)
+      if (encoded) session.pty.write(encoded)
       this.trackTerminalInput(session, input.data)
       return 'inserted'
     } catch (error) {

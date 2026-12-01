@@ -63,12 +63,15 @@ type BrowserClipboardImage = {
 type NativeClipboardImageSaveResult = Awaited<ReturnType<(typeof window)['atlas']['terminal']['saveClipboardImage']>>
 type NativeClipboardFilesResult = Awaited<ReturnType<(typeof window)['atlas']['terminal']['readClipboardFiles']>>
 
+type TerminalEditShortcut = 'undo' | 'redo' | 'control-underscore'
+
 type TerminalClipboardShortcutHandlers = {
   getSelectionText: () => string
   isCopyShortcutActive: () => boolean
   getContainer: () => HTMLElement | null
   onClearSelection: () => void
   onCopySelection: (text: string) => void
+  onEditShortcut?: (shortcut: TerminalEditShortcut) => void
 }
 
 type TerminalSelectionSnapshot = {
@@ -371,6 +374,37 @@ function isTerminalCopyShortcut(event: KeyboardEvent): boolean {
   return event.key.toLowerCase() === 'c'
 }
 
+function isImeProcessKey(event: KeyboardEvent): boolean {
+  return event.keyCode === 229 || event.key.toLowerCase() === 'process'
+}
+
+function isTerminalZKey(event: KeyboardEvent): boolean {
+  const key = event.key.toLowerCase()
+  if (key === 'z') return true
+  return event.keyCode === 90 || (isImeProcessKey(event) && event.code === 'KeyZ')
+}
+
+function resolveTerminalEditShortcut(event: KeyboardEvent): TerminalEditShortcut | null {
+  if (event.type !== 'keydown' || event.defaultPrevented || event.isComposing) return null
+  if (!event.ctrlKey || event.altKey || event.metaKey || event.getModifierState?.('AltGraph')) return null
+
+  if (isTerminalZKey(event)) {
+    return event.shiftKey ? 'redo' : 'undo'
+  }
+
+  // Under CJK IMEs, Ctrl+Shift+- can emit Chinese punctuation or VK_PROCESSKEY (229),
+  // which xterm's evaluateKeyboardEvent drops instead of emitting 0x1f (Ctrl+_).
+  if (
+    event.shiftKey &&
+    (event.key === '_' ||
+      (event.code === 'Minus' && (isImeProcessKey(event) || event.key === '—' || event.key === '——' || event.key === '＿')))
+  ) {
+    return 'control-underscore'
+  }
+
+  return null
+}
+
 /**
  * 开启 DECSET 1000/1002/1003（以及 1006 SGR）后，xterm 会通过 onData 发出完整鼠标上报。
  * 在画布内嵌终端里，节点仍选中但 xterm textarea 并未真正持有键盘焦点时也会触发这些序列；
@@ -456,6 +490,21 @@ function installTerminalClipboardShortcuts(terminal: Terminal, handlers: Termina
 
     // Focused xterm textarea path: copy selection, otherwise let Ctrl+C interrupt.
     if (copySelectionFromEvent(event)) {
+      return false
+    }
+
+    const editShortcut = resolveTerminalEditShortcut(event)
+    if (editShortcut) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!terminal.options.disableStdin) {
+        terminal.clearSelection()
+        handlers.onClearSelection()
+        if (terminal.buffer.active.viewportY !== terminal.buffer.active.baseY) {
+          terminal.scrollToBottom()
+        }
+        handlers.onEditShortcut?.(editShortcut)
+      }
       return false
     }
 
@@ -1403,6 +1452,18 @@ export function TerminalComponent({
         onClearSelection: clearTerminalSelectionSnapshot,
         onCopySelection: (text) => {
           void writeClipboardText(text).catch(() => undefined)
+        },
+        onEditShortcut: (shortcut) => {
+          const sessionId = sessionIdRef.current
+          if (!sessionId) return
+
+          if (shortcut === 'control-underscore') {
+            void window.atlas.terminal.write(sessionId, '\x1f')
+          } else if (shortcut === 'undo') {
+            void window.atlas.terminal.writeEditAction(sessionId, 'undo', '\x1a')
+          } else {
+            void window.atlas.terminal.writeEditAction(sessionId, 'redo')
+          }
         }
       })
       instance.attachCustomWheelEventHandler((event) => {
