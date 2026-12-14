@@ -48,12 +48,20 @@ function isAttentionSession(session: PetAgentSession): boolean {
   return session.status === 'waiting_for_confirmation' || session.status === 'error'
 }
 
+function isAskingSession(session: PetAgentSession): boolean {
+  return session.status === 'waiting_for_confirmation'
+}
+
 function isRunningSession(session: PetAgentSession): boolean {
   return session.status === 'running'
 }
 
 function isAttentionAlert(alert: PetAlert): boolean {
   return alert.kind === 'kanban_due' || alert.kind === 'agent_waiting' || alert.kind === 'agent_error' || alert.severity !== 'info'
+}
+
+function isAskingAlert(alert: PetAlert): boolean {
+  return alert.kind === 'agent_waiting'
 }
 
 function soundSrcForAlert(alert: PetAlert, alertSound: PetRuntimeState['settings']['alertSound']): string {
@@ -159,6 +167,7 @@ export function PetApp(): JSX.Element {
   const notificationCount = alerts.length + agentSessions.filter((session) => isAttentionSession(session) && !alertSessionIds.has(session.id)).length
   const attentionCount = attentionAlerts.length + unalertedAttentionSessions.length
   const needsAttention = attentionCount > 0
+  const isAsking = agentSessions.some(isAskingSession) || alerts.some(isAskingAlert)
   const hasRunningSession = (state?.agentSessions ?? []).some(isRunningSession)
   const presentationState: keyof PetRuntimeState['settings']['actionMap'] = needsAttention ? 'attention' : hasRunningSession ? 'running' : 'idle'
   const panelSide = state?.window.panelSide ?? DEFAULT_PET_WINDOW_STATE.panelSide
@@ -313,7 +322,13 @@ export function PetApp(): JSX.Element {
       <div className={`pet-hitbox pet-hitbox--panel-${panelSide}`} onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
         <button
           type="button"
-          className={['pet-orb', petMedia ? 'pet-orb--asset' : '', needsAttention ? 'pet-orb--attention' : '', motion ? `pet-orb--motion-${motion}` : '']
+          className={[
+            'pet-orb',
+            petMedia ? 'pet-orb--asset' : '',
+            needsAttention ? 'pet-orb--attention' : '',
+            isAsking ? 'pet-orb--asking' : '',
+            motion ? `pet-orb--motion-${motion}` : ''
+          ]
             .filter(Boolean)
             .join(' ')}
           onPointerDown={beginDrag}

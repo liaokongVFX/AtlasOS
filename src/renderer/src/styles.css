@@ -8358,6 +8358,7 @@ svg {
     radial-gradient(circle at 50% 32%, rgb(130 143 255 / 28%), transparent 42%),
     var(--color-surface-2);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
   cursor: grab;
   pointer-events: auto;
 }
@@ -8386,6 +8387,16 @@ svg {
   border-color: rgb(130 143 255 / 58%);
 }
 
+.pet-orb--asking {
+  border-color: var(--color-warning);
+  background:
+    radial-gradient(circle at 50% 30%, rgb(232 202 120 / 54%), rgb(214 179 95 / 22%) 58%, transparent 82%),
+    color-mix(in srgb, var(--color-warning) 30%, var(--color-surface-2));
+  box-shadow:
+    inset 0 1px 0 rgb(247 232 187 / 32%),
+    0 0 0 1px rgb(214 179 95 / 26%);
+}
+
 .pet-orb--asset {
   overflow: visible;
   border-color: transparent;
@@ -8393,8 +8404,11 @@ svg {
   box-shadow: none;
 }
 
-.pet-orb--asset.pet-orb--attention {
+.pet-orb--asset.pet-orb--attention,
+.pet-orb--asset.pet-orb--asking {
   border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 
 .pet-orb__asset {
@@ -8412,6 +8426,13 @@ svg {
   border-radius: 50%;
   color: var(--color-primary-hover);
   background: var(--color-canvas);
+  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+
+.pet-orb--asking .pet-orb__core {
+  border-color: rgb(214 179 95 / 58%);
+  color: #e8ca78;
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-canvas));
 }
 
 .pet-orb__media,
@@ -8453,6 +8474,13 @@ svg {
   background: var(--color-primary);
   font-size: 12px;
   font-weight: 600;
+  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+
+.pet-orb--asking .pet-orb__badge {
+  border-color: #e8ca78;
+  color: var(--color-canvas);
+  background: var(--color-warning);
 }
 
 .pet-panel {
@@ -8611,7 +8639,12 @@ svg {
   background: var(--color-ink-tertiary);
 }
 
-.pet-row__dot--running,
+.pet-row__dot--running {
+  background: var(--color-success);
+  box-shadow: 0 0 0 2px rgb(39 166 68 / 28%);
+  animation: pet-dot-pulse 1.6s ease-in-out infinite;
+}
+
 .pet-row__dot--idle_unknown {
   background: var(--color-primary-hover);
 }
@@ -8634,6 +8667,10 @@ svg {
   display: grid;
   place-items: center;
   color: var(--color-primary-hover);
+}
+
+.pet-row__icon--warning {
+  color: var(--color-warning);
 }
 
 .pet-row__icon--danger {
@@ -8873,6 +8910,23 @@ svg {
 @keyframes pet-sprite-strip {
   to {
     transform: translateX(-100%);
+  }
+}
+
+@keyframes pet-dot-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgb(39 166 68 / 28%);
+  }
+
+  50% {
+    box-shadow: 0 0 0 4px rgb(39 166 68 / 12%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-row__dot--running {
+    animation: none;
   }
 }
 
